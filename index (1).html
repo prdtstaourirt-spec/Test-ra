@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="theme-color" content="#1a56db"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+<meta name="apple-mobile-web-app-title" content="CourrierAI"/>
+<title>CourrierAI</title>
+<link rel="manifest" href="manifest.json"/>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+html,body,#root{height:100%;width:100%;overflow:hidden;}
+body{background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;}
+input,textarea,select{-webkit-appearance:none;font-family:inherit;}
+::-webkit-scrollbar{width:0;height:0;}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect}=React;
+const C={
+  primary:"#1a56db",primaryDark:"#1e429f",primaryLight:"#ebf5ff",
+  success:"#057a55",successLight:"#f3faf7",
+  warning:"#c27803",warningLight:"#fffbeb",
+  danger:"#e02424",dangerLight:"#fdf2f2",
+  purple:"#7e3af2",purpleLight:"#f5f3ff",
+  g50:"#f9fafb",g100:"#f3f4f6",g200:"#e5e7eb",
+  g400:"#9ca3af",g600:"#4b5563",g700:"#374151",g900:"#111827",
+  white:"#ffffff"
+};
+
+const STORAGE_KEY="courrier-ai-v3";
+const DEFAULT_LIST=[
+  {id:1,ref:"C-2026-047",type:"arrivee",exp:"Ministère des Finances",dest:"",objet:"Mise en demeure - arriéré paiement 45 000 MAD",date:"2026-04-06",statut:"nouveau",prio:"urgent",mode:"",ia:true,resume:"Courrier de mise en demeure. Délai légal 15 jours ouvrables. Montant: 45 000 MAD. Action immédiate requise.",conf:96,tags:["urgent","finances"]},
+  {id:2,ref:"D-2026-046",type:"depart",exp:"",dest:"Direction Régionale FMK",objet:"Rapport trimestriel Q1 2026",date:"2026-04-05",statut:"envoye",prio:"normale",mode:"email",ia:true,resume:"Rapport envoyé avec succès. Aucune action requise.",conf:99,tags:["rapport"]},
+  {id:3,ref:"C-2026-045",type:"arrivee",exp:"Commune de Meknès",dest:"",objet:"Appel d'offres n°12/2026 - Travaux bâtiment",date:"2026-04-05",statut:"attente",prio:"haute",mode:"",ia:true,resume:"Appel d'offres public. Date limite soumission: 20 avril 2026. Montant estimé: 850 000 MAD.",conf:94,tags:["appel-offres"]},
+  {id:4,ref:"C-2026-044",type:"arrivee",exp:"Inspection du Travail Fès",dest:"",objet:"Convocation contrôle annuel des conditions de travail",date:"2026-04-04",statut:"attente",prio:"haute",mode:"",ia:true,resume:"Convocation officielle pour contrôle annuel. Présence obligatoire le 15 avril 2026 à 10h00.",conf:98,tags:["inspection"]},
+  {id:5,ref:"D-2026-043",type:"depart",exp:"",dest:"CNSS Fès",objet:"Déclaration des salariés - Mars 2026",date:"2026-04-03",statut:"envoye",prio:"normale",mode:"recommande",ia:false,resume:"",conf:0,tags:["cnss"]},
+  {id:6,ref:"C-2026-038",type:"arrivee",exp:"Wilaya de Fès-Meknès",dest:"",objet:"Note circulaire n°7/2026 - Procédures administratives",date:"2026-03-30",statut:"traite",prio:"normale",mode:"",ia:true,resume:"Note circulaire informative. Nouvelles procédures à appliquer dès le 1er mai 2026.",conf:91,tags:["circulaire"]},
+];
+
+async function callAI(prompt){
+  try{
+    const r=await fetch("https://api.anthropic.com/v1/messages",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:1000,messages:[{role:"user",content:prompt}]})
+    });
+    const d=await r.json();
+    return d.content?.map(b=>b.text||"").join("")||"";
+  }catch(e){return null;}
+}
+
+async function analyserIA(objet,exp,type){
+  const txt=await callAI(`Tu es expert en gestion administrative marocaine. Analyse ce courrier et retourne UNIQUEMENT un JSON valide sans backtick:
+{"priorite":"urgent|haute|normale|basse","categorie":"string","resume":"2-3 phrases","delai":"string ou null","tags":["tag1"],"confiance":number}
+Type:${type==="arrivee"?"Arrivée":"Départ"}, ${type==="arrivee"?"Expéditeur":"Destinataire"}:${exp}, Objet:${objet}`);
+  if(!txt)return{priorite:"normale",categorie:"Général",resume:"Analyse IA indisponible.",delai:null,tags:[],confiance:0};
+  try{return JSON.parse(txt.replace(/```json|```/g,"").trim());}
+  catch{return{priorite:"normale",categorie:"Général",resume:txt.substring(0,200),delai:null,tags:[],confiance:75};}
+}
+
+async function genererReponse(c){
+  return await callAI(`Expert en rédaction administrative marocaine. Rédige une réponse officielle formelle à ce courrier:
+Expéditeur: ${c.exp||c.dest}, Objet: ${c.objet}, Contexte IA: ${c.resume}
+Inclure: en-tête, objet, corps complet, formule de politesse adaptée au contexte administratif marocain.`)||"Impossible de générer une réponse.";
+}
+
+const Ico=({n,s=22,col="currentColor"})=>{
+  const icons={
+    home:<><rect x="3" y="10" width="18" height="11" rx="1" stroke={col} strokeWidth="1.5" fill="none"/><path d="M3 10L12 3l9 7" stroke={col} strokeWidth="1.5" strokeLinecap="round" fill="none"/></>,
+    list:<><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" stroke={col} strokeWidth="1.5" strokeLinecap="round"/></>,
+    scan:<><rect x="3" y="3" width="5" height="5" rx="0.5" stroke={col} strokeWidth="1.5" fill="none"/><rect x="16" y="3" width="5" height="5" rx="0.5" stroke={col} strokeWidth="1.5" fill="none"/><rect x="3" y="16" width="5" height="5" rx="0.5" stroke={col} strokeWidth="1.5" fill="none"/><rect x="16" y="16" width="5" height="5" rx="0.5" stroke={col} strokeWidth="1.5" fill="none"/></>,
+    chart:<><path d="M3 20h18M3 20V14l5-5 4 4 5-6 5 4V20" stroke={col} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none"/></>,
+    plus:<><path d="M12 5v14M5 12h14" stroke={col} strokeWidth="1.5" strokeLinecap="round"/></>,
+    back:<><path d="M19 12H5M5 12l7-7M5 12l7 7" stroke={col} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></>,
+    ai:<><circle cx="12" cy="12" r="3" fill={col} opacity="0.35"/><path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12" stroke={col} strokeWidth="1.5" strokeLinecap="round"/></>,
+    doc:<><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" stroke={col} strokeWidth="1.5" fill="none"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" stroke={col} strokeWidth="1.5" strokeLinecap="round"/></>,
+    check:<><path d="M20 6L9 17l-5-5" stroke={col} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></>,
+    bell:<><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" stroke={col} strokeWidth="1.5" strokeLinecap="round" fill="none"/></>,
+    edit:<><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" stroke={col} strokeWidth="1.5" strokeLinecap="round" fill="none"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" stroke={col} strokeWidth="1.5" strokeLinecap="round" fill="none"/></>,
+    trash:<><polyline points="3 6 5 6 21 6" stroke={col} strokeWidth="1.5" strokeLinecap="round"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a1 1 0 011-1h4a1 1 0 011 1v2" stroke={col} strokeWidth="1.5" strokeLinecap="round" fill="none"/></>,
+    copy:<><rect x="9" y="9" width="13" height="13" rx="2" stroke={col} strokeWidth="1.5" fill="none"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke={col} strokeWidth="1.5" strokeLinecap="round" fill="none"/></>,
+    search:<><circle cx="11" cy="11" r="7" stroke={col} strokeWidth="1.5" fill="none"/><path d="M21 21l-4.35-4.35" stroke={col} strokeWidth="1.5" strokeLinecap="round"/></>,
+  };
+  return <svg width={s} height={s} viewBox="0 0 24 24">{icons[n]}</svg>;
+};
+
+const Bdg=({label,col})=>{
+  const S={
+    nouveau:{bg:C.dangerLight,tx:C.danger},attente:{bg:C.warningLight,tx:C.warning},
+    traite:{bg:C.successLight,tx:C.success},envoye:{bg:C.successLight,tx:C.success},
+    arrivee:{bg:C.primaryLight,tx:C.primary},depart:{bg:"#f0fdf4",tx:"#166534"},
+    urgent:{bg:C.dangerLight,tx:C.danger},haute:{bg:C.warningLight,tx:C.warning},
+    normale:{bg:C.g100,tx:C.g600},
+  };
+  const s=S[col]||S[label?.toLowerCase()]||{bg:C.g100,tx:C.g600};
+  return <span style={{background:s.bg,color:s.tx,fontSize:10,fontWeight:700,padding:"3px 9px",borderRadius:20,whiteSpace:"nowrap"}}>{label}</span>;
+};
+
+const Spin=({c=C.primary,s=20})=>(
+  <div style={{width:s,height:s,border:`2.5px solid ${c}`,borderTopColor:"transparent",borderRadius:"50%",animation:"spin 0.7s linear infinite",flexShrink:0}}/>
+);
+
+function App(){
+  const [tab,setTab]=useState("home");
+  const [list,setList]=useState(null);
+  const [nextId,setNextId]=useState(7);
+  const [sel,setSel]=useState(null);
+  const [filt,setFilt]=useState("tous");
+  const [q,setQ]=useState("");
+  const [form,setForm]=useState({type:"arrivee",exp:"",dest:"",objet:"",date:new Date().toISOString().split("T")[0],mode:"",prio:"normale"});
+  const [fLoad,setFLoad]=useState(false);
+  const [rep,setRep]=useState("");
+  const [repLoad,setRepLoad]=useState(false);
+  const [scanStep,setScanStep]=useState(0);
+  const [scanTxt,setScanTxt]=useState("");
+  const [scanRes,setScanRes]=useState(null);
+  const [toast,setToast]=useState(null);
+  const [copied,setCopied]=useState(false);
+
+  useEffect(()=>{
+    try{
+      const saved=localStorage.getItem(STORAGE_KEY);
+      if(saved){const d=JSON.parse(saved);setList(d.list||DEFAULT_LIST);setNextId(d.nextId||7);}
+      else setList(DEFAULT_LIST);
+    }catch{setList(DEFAULT_LIST);}
+  },[]);
+
+  const save=(l,n)=>{
+    setList(l);setNextId(n);
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify({list:l,nextId:n}));}catch{}
+  };
+
+  const showT=(msg,tp="ok")=>{setToast({msg,tp});setTimeout(()=>setToast(null),2500);};
+
+  if(!list)return(
+    <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",flexDirection:"column",gap:12,background:C.white}}>
+      <Spin c={C.primary} s={36}/>
+      <div style={{fontSize:14,color:C.g600}}>Chargement...</div>
+    </div>
+  );
+
+  const arrivees=list.filter(c=>c.type==="arrivee");
+  const departs=list.filter(c=>c.type==="depart");
+  const enAtt=list.filter(c=>c.statut==="attente"||c.statut==="nouveau");
+  const urgents=list.filter(c=>c.prio==="urgent");
+
+  const filtered=list.filter(c=>{
+    const mf=filt==="tous"||(filt==="arrivee"&&c.type==="arrivee")||(filt==="depart"&&c.type==="depart")||(filt==="nouveau"&&c.statut==="nouveau")||(filt==="attente"&&c.statut==="attente")||(filt==="urgent"&&c.prio==="urgent");
+    const mq=!q||(c.objet+c.exp+c.dest+c.ref).toLowerCase().includes(q.toLowerCase());
+    return mf&&mq;
+  });
+
+  const go=(t,c=null)=>{setSel(c);setRep("");setTab(t);};
+
+  const submit=async()=>{
+    const tgt=form.type==="arrivee"?form.exp:form.dest;
+    if(!form.objet||!tgt){showT("Remplissez les champs obligatoires","err");return;}
+    setFLoad(true);
+    const a=await analyserIA(form.objet,tgt,form.type);
+    const ref=`${form.type==="arrivee"?"C":"D"}-2026-${String(nextId).padStart(3,"0")}`;
+    const nc={id:nextId,ref,...form,statut:"nouveau",prio:a.priorite||form.prio,ia:true,resume:a.resume,conf:a.confiance,tags:a.tags||[]};
+    const nl=[nc,...list];
+    save(nl,nextId+1);
+    setFLoad(false);
+    setForm({type:"arrivee",exp:"",dest:"",objet:"",date:new Date().toISOString().split("T")[0],mode:"",prio:"normale"});
+    showT(`${ref} enregistré ✓`);
+    go("list");
+  };
+
+  const delC=(id)=>{
+    save(list.filter(c=>c.id!==id),nextId);
+    go("list");showT("Supprimé");
+  };
+
+  const updStat=(id,st)=>{
+    const nl=list.map(c=>c.id===id?{...c,statut:st}:c);
+    save(nl,nextId);
+    setSel(p=>p?.id===id?{...p,statut:st}:p);
+    showT("Statut mis à jour ✓");
+  };
+
+  const genRep=async(c)=>{
+    setRepLoad(true);setRep("");
+    const r=await genererReponse(c);
+    setRep(r);setRepLoad(false);
+  };
+
+  const doScan=async()=>{
+    for(let i=1;i<=3;i++){setScanStep(i);await new Promise(r=>setTimeout(r,900));}
+    const txt=scanTxt||"Notification contrôle fiscal annuel\nExpéditeur: Direction Générale des Impôts\nDélai réponse: 30 jours";
+    const a=await analyserIA(txt,"Direction Générale des Impôts","arrivee");
+    setScanRes({txt,a,exp:"Direction Générale des Impôts",objet:"Notification contrôle fiscal annuel 2025"});
+    setScanStep(4);
+  };
+
+  const saveScan=async()=>{
+    if(!scanRes)return;setFLoad(true);
+    const ref=`C-2026-${String(nextId).padStart(3,"0")}`;
+    const nc={id:nextId,ref,type:"arrivee",exp:scanRes.exp,dest:"",objet:scanRes.objet,date:new Date().toISOString().split("T")[0],statut:"nouveau",prio:scanRes.a.priorite||"normale",mode:"",ia:true,resume:scanRes.a.resume,conf:scanRes.a.confiance,tags:scanRes.a.tags||[]};
+    save([nc,...list],nextId+1);
+    setFLoad(false);setScanStep(0);setScanRes(null);setScanTxt("");
+    showT(`${ref} enregistré ✓`);go("list");
+  };
+
+  const StatCard=({label,val,col,ico})=>(
+    <div style={{background:C.white,borderRadius:14,padding:"13px 14px",flex:1,minWidth:0,border:`1px solid ${C.g200}`}}>
+      <div style={{width:30,height:30,borderRadius:9,background:col+"22",display:"flex",alignItems:"center",justifyContent:"center",marginBottom:8}}>
+        <Ico n={ico} s={15} col={col}/>
+      </div>
+      <div style={{fontSize:24,fontWeight:800,color:C.g900,lineHeight:1}}>{val}</div>
+      <div style={{fontSize:10,color:C.g400,marginTop:3,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.03em"}}>{label}</div>
+    </div>
+  );
+
+  const Row=({c,onP})=>(
+    <div onClick={()=>onP(c)} style={{background:C.white,borderRadius:13,padding:"13px 14px",marginBottom:9,border:`1px solid ${c.prio==="urgent"?C.danger+"55":C.g200}`,cursor:"pointer",animation:"fadeIn 0.2s"}}>
+      <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:8,marginBottom:5}}>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:13,fontWeight:700,color:C.g900,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.objet}</div>
+          <div style={{fontSize:11,color:C.g400,marginTop:2}}>{c.exp||c.dest} · {c.date}</div>
+        </div>
+        <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:3,flexShrink:0}}>
+          <Bdg label={c.type==="arrivee"?"Arrivée":"Départ"} col={c.type}/>
+          <Bdg label={{nouveau:"Nouveau",attente:"Attente",traite:"Traité",envoye:"Envoyé"}[c.statut]||c.statut} col={c.statut}/>
+        </div>
+      </div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <div style={{fontSize:10,fontFamily:"monospace",color:C.g400}}>{c.ref}</div>
+        {c.ia&&<div style={{display:"flex",alignItems:"center",gap:3,fontSize:10,color:C.purple,fontWeight:600}}><Ico n="ai" s={11} col={C.purple}/>{c.conf}%</div>}
+      </div>
+    </div>
+  );
+
+  const screens={
+    home:(
+      <div style={{padding:"0 15px 15px",animation:"fadeIn 0.2s"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+          <div>
+            <div style={{fontSize:24,fontWeight:900,color:C.g900,letterSpacing:"-0.5px"}}>CourrierAI</div>
+            <div style={{fontSize:12,color:C.g400}}>Lundi 6 avril 2026</div>
+          </div>
+          <div style={{position:"relative"}}>
+            <div style={{width:40,height:40,borderRadius:12,background:C.primaryLight,display:"flex",alignItems:"center",justifyContent:"center"}}>
+              <Ico n="bell" s={20} col={C.primary}/>
+            </div>
+            {urgents.length>0&&<div style={{position:"absolute",top:-4,right:-4,width:18,height:18,borderRadius:9,background:C.danger,color:"white",fontSize:10,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>{urgents.length}</div>}
+          </div>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:9,marginBottom:18}}>
+          <StatCard label="Arrivées" val={arrivees.length} col={C.primary} ico="doc"/>
+          <StatCard label="Départs" val={departs.length} col={C.success} ico="doc"/>
+          <StatCard label="En attente" val={enAtt.length} col={C.warning} ico="bell"/>
+          <StatCard label="Urgents" val={urgents.length} col={C.danger} ico="bell"/>
+        </div>
+        {urgents.length>0&&(
+          <div style={{background:C.dangerLight,borderRadius:13,padding:13,marginBottom:14,border:`1px solid ${C.danger}30`}}>
+            <div style={{fontSize:12,fontWeight:700,color:C.danger,marginBottom:7,display:"flex",alignItems:"center",gap:6}}><Ico n="bell" s={13} col={C.danger}/>{urgents.length} courrier(s) urgent(s)</div>
+            {urgents.slice(0,2).map(c=>(
+              <div key={c.id} onClick={()=>go("detail",c)} style={{fontSize:12,color:C.danger,padding:"5px 0",borderTop:`1px solid ${C.danger}20`,cursor:"pointer"}}>
+                · {c.objet.substring(0,50)}{c.objet.length>50?"...":""}
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:11}}>
+          <div style={{fontSize:15,fontWeight:800,color:C.g900}}>Récents</div>
+          <div onClick={()=>go("list")} style={{fontSize:12,color:C.primary,cursor:"pointer",fontWeight:700}}>Tout voir →</div>
+        </div>
+        {list.slice(0,3).map(c=><Row key={c.id} c={c} onP={c=>go("detail",c)}/>)}
+      </div>
+    ),
+    list:(
+      <div style={{padding:"0 15px 15px",animation:"fadeIn 0.2s"}}>
+        <div style={{fontSize:20,fontWeight:800,color:C.g900,marginBottom:13}}>Tous les courriers</div>
+        <div style={{position:"relative",marginBottom:11}}>
+          <div style={{position:"absolute",left:11,top:"50%",transform:"translateY(-50%)"}}><Ico n="search" s={15} col={C.g400}/></div>
+          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Rechercher..." style={{width:"100%",padding:"10px 12px 10px 36px",borderRadius:11,border:`1px solid ${C.g200}`,fontSize:13,background:C.white,outline:"none"}}/>
+        </div>
+        <div style={{display:"flex",gap:5,overflowX:"auto",marginBottom:13,paddingBottom:3}}>
+          {[["tous","Tous"],["arrivee","Arrivée"],["depart","Départ"],["nouveau","Nouveau"],["attente","Attente"],["urgent","Urgent"]].map(([k,l])=>(
+            <div key={k} onClick={()=>setFilt(k)} style={{flexShrink:0,padding:"6px 14px",borderRadius:20,fontSize:12,fontWeight:700,cursor:"pointer",background:filt===k?C.primary:C.g100,color:filt===k?C.white:C.g600,transition:"background 0.15s"}}>{l}</div>
+          ))}
+        </div>
+        <div style={{fontSize:11,color:C.g400,marginBottom:9,fontWeight:600}}>{filtered.length} résultat(s)</div>
+        {filtered.length===0?<div style={{textAlign:"center",padding:40,color:C.g400}}>Aucun courrier trouvé</div>:filtered.map(c=><Row key={c.id} c={c} onP={c=>go("detail",c)}/>)}
+      </div>
+    ),
+    detail:sel?(()=>{
+      const c=sel;
+      const cn=list.find(x=>x.id===c.id)||c;
+      return(
+        <div style={{padding:"0 15px 20px",animation:"fadeIn 0.2s"}}>
+          <div style={{display:"flex",gap:7,marginBottom:13,flexWrap:"wrap"}}>
+            <Bdg label={c.type==="arrivee"?"Arrivée":"Départ"} col={c.type}/>
+            <Bdg label={{nouveau:"Nouveau",attente:"Attente",traite:"Traité",envoye:"Envoyé"}[cn.statut]||cn.statut} col={cn.statut}/>
+            <Bdg label={{urgent:"Urgent",haute:"Haute",normale:"Normale"}[c.prio]||c.prio} col={c.prio}/>
+          </div>
+          <div style={{fontSize:17,fontWeight:800,color:C.g900,lineHeight:1.4,marginBottom:5}}>{c.objet}</div>
+          <div style={{fontSize:11,fontFamily:"monospace",color:C.g400,marginBottom:14}}>{c.ref}</div>
+          {[
+            {l:c.type==="arrivee"?"Expéditeur":"Destinataire",v:c.exp||c.dest},
+            {l:"Date",v:c.date},
+            c.mode&&{l:"Mode envoi",v:c.mode},
+          ].filter(Boolean).map(({l,v})=>(
+            <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"9px 0",borderBottom:`1px solid ${C.g100}`,fontSize:13}}>
+              <span style={{color:C.g400,fontWeight:600}}>{l}</span>
+              <span style={{color:C.g900,fontWeight:700}}>{v}</span>
+            </div>
+          ))}
+          {c.ia&&(
+            <div style={{background:C.purpleLight,borderRadius:13,padding:13,marginTop:14,border:`1px solid ${C.purple}22`}}>
+              <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:8}}>
+                <Ico n="ai" s={15} col={C.purple}/>
+                <div style={{fontSize:12,fontWeight:800,color:C.purple}}>Diagnostic IA</div>
+                <div style={{marginLeft:"auto",fontSize:10,background:C.purple+"22",color:C.purple,padding:"2px 8px",borderRadius:10,fontWeight:700}}>{c.conf}% confiance</div>
+              </div>
+              <div style={{fontSize:12,color:C.g700,lineHeight:1.65}}>{c.resume}</div>
+              {c.tags?.length>0&&<div style={{display:"flex",gap:5,marginTop:9,flexWrap:"wrap"}}>{c.tags.map(t=><span key={t} style={{fontSize:10,background:C.purple+"18",color:C.purple,padding:"2px 8px",borderRadius:10,fontWeight:700}}>#{t}</span>)}</div>}
+            </div>
+          )}
+          {c.type==="arrivee"&&(
+            <div style={{marginTop:15}}>
+              <div style={{fontSize:13,fontWeight:800,color:C.g900,marginBottom:10}}>Rédiger une réponse</div>
+              {!rep&&!repLoad&&(
+                <div onClick={()=>genRep(c)} style={{background:C.primaryLight,borderRadius:12,padding:13,textAlign:"center",cursor:"pointer",border:`1px solid ${C.primary}30`,display:"flex",alignItems:"center",justifyContent:"center",gap:9}}>
+                  <Ico n="edit" s={18} col={C.primary}/>
+                  <div style={{fontSize:13,color:C.primary,fontWeight:700}}>Générer une réponse avec l'IA</div>
+                </div>
+              )}
+              {repLoad&&<div style={{display:"flex",alignItems:"center",gap:10,padding:14,background:C.g50,borderRadius:12}}><Spin c={C.primary}/><div style={{fontSize:12,color:C.g600}}>Rédaction en cours...</div></div>}
+              {rep&&(
+                <div style={{background:C.g50,borderRadius:12,padding:13}}>
+                  <div style={{fontSize:12,color:C.g700,lineHeight:1.7,whiteSpace:"pre-wrap",maxHeight:200,overflowY:"auto"}}>{rep}</div>
+                  <div style={{display:"flex",gap:8,marginTop:10}}>
+                    <div onClick={()=>{try{navigator.clipboard?.writeText(rep);}catch{}setCopied(true);setTimeout(()=>setCopied(false),1500);}} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:"9px",borderRadius:10,background:copied?C.successLight:C.white,border:`1px solid ${C.g200}`,cursor:"pointer",fontSize:12,fontWeight:700,color:copied?C.success:C.g700}}>
+                      <Ico n={copied?"check":"copy"} s={13} col={copied?C.success:C.g700}/>{copied?"Copié !":"Copier"}
+                    </div>
+                    <div onClick={()=>setRep("")} style={{padding:"9px 14px",borderRadius:10,background:C.white,border:`1px solid ${C.g200}`,cursor:"pointer",fontSize:12,fontWeight:700,color:C.g700}}>Effacer</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <div style={{marginTop:15}}>
+            <div style={{fontSize:12,fontWeight:800,color:C.g600,marginBottom:8}}>Changer le statut</div>
+            <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
+              {[["attente","En attente"],["traite","Traité"],["envoye","Envoyé"]].map(([s,l])=>(
+                <div key={s} onClick={()=>updStat(c.id,s)} style={{padding:"8px 15px",borderRadius:10,fontSize:12,fontWeight:700,cursor:"pointer",background:cn.statut===s?C.primary:C.g100,color:cn.statut===s?C.white:C.g600,transition:"background 0.15s"}}>{l}</div>
+              ))}
+            </div>
+          </div>
+          <div onClick={()=>delC(c.id)} style={{marginTop:15,display:"flex",alignItems:"center",justifyContent:"center",gap:8,padding:12,borderRadius:12,border:`1px solid ${C.danger}40`,cursor:"pointer",color:C.danger,fontSize:13,fontWeight:700}}>
+            <Ico n="trash" s={15} col={C.danger}/> Supprimer ce courrier
+          </div>
+        </div>
+      );
+    })():null,
+    scan:(
+      <div style={{padding:"0 15px 20px",animation:"fadeIn 0.2s"}}>
+        <div style={{fontSize:20,fontWeight:800,color:C.g900,marginBottom:5}}>Scanner & IA</div>
+        <div style={{fontSize:12,color:C.g400,marginBottom:18}}>Analyse automatique par intelligence artificielle</div>
+        {scanStep===0&&(
+          <>
+            <div onClick={()=>doScan()} style={{border:`2px dashed ${C.primary}70`,borderRadius:16,padding:28,textAlign:"center",marginBottom:14,background:C.primaryLight,cursor:"pointer"}}>
+              <div style={{fontSize:38,marginBottom:10}}>📄</div>
+              <div style={{fontSize:14,fontWeight:800,color:C.primary,marginBottom:5}}>Scanner un document</div>
+              <div style={{fontSize:12,color:C.g400,marginBottom:14}}>Simulation du scan + analyse IA complète</div>
+              <div style={{display:"inline-block",padding:"10px 24px",borderRadius:11,background:C.primary,color:C.white,fontSize:13,fontWeight:800}}>Démarrer le scan</div>
+            </div>
+            <div style={{background:C.white,borderRadius:13,padding:13,border:`1px solid ${C.g200}`}}>
+              <div style={{fontSize:12,fontWeight:800,color:C.g700,marginBottom:8}}>Saisir le texte manuellement</div>
+              <textarea value={scanTxt} onChange={e=>setScanTxt(e.target.value)} placeholder="Collez ou tapez le texte du courrier ici..." style={{width:"100%",minHeight:90,padding:10,borderRadius:10,border:`1px solid ${C.g200}`,fontSize:12,fontFamily:"inherit",resize:"vertical",outline:"none",boxSizing:"border-box"}}/>
+              <div onClick={()=>doScan()} style={{marginTop:9,padding:"11px",borderRadius:11,background:C.primary,color:C.white,fontSize:13,fontWeight:800,cursor:"pointer",textAlign:"center"}}>Analyser avec l'IA</div>
+            </div>
+          </>
+        )}
+        {scanStep>0&&scanStep<4&&(
+          <div style={{background:C.white,borderRadius:16,padding:30,textAlign:"center",border:`1px solid ${C.g200}`}}>
+            <Spin c={C.primary} s={46}/>
+            <div style={{marginTop:16,fontSize:15,fontWeight:800,color:C.g900}}>{["","Numérisation...","Extraction OCR...","Analyse IA..."][scanStep]}</div>
+            <div style={{fontSize:12,color:C.g400,marginTop:5}}>{["","Traitement image","Reconnaissance texte","Classification & diagnostic"][scanStep]}</div>
+            <div style={{display:"flex",justifyContent:"center",gap:7,marginTop:14}}>
+              {[1,2,3].map(i=><div key={i} style={{width:8,height:8,borderRadius:4,background:scanStep>=i?C.primary:C.g200,transition:"background 0.3s"}}/>)}
+            </div>
+          </div>
+        )}
+        {scanStep===4&&scanRes&&(
+          <div style={{animation:"fadeIn 0.3s"}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:13,padding:"10px 13px",background:C.successLight,borderRadius:12}}>
+              <Ico n="check" s={18} col={C.success}/>
+              <div style={{fontSize:13,fontWeight:800,color:C.success}}>Analyse terminée · {scanRes.a.confiance}% confiance</div>
+            </div>
+            {[
+              {l:"Expéditeur",v:scanRes.exp},{l:"Objet extrait",v:scanRes.objet},
+              {l:"Priorité IA",v:{urgent:"Urgente",haute:"Haute",normale:"Normale"}[scanRes.a.priorite]||"Normale"},
+              {l:"Catégorie",v:scanRes.a.categorie},
+              scanRes.a.delai&&{l:"Délai",v:scanRes.a.delai},
+            ].filter(Boolean).map(({l,v})=>(
+              <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"9px 0",borderBottom:`1px solid ${C.g100}`,fontSize:13}}>
+                <span style={{color:C.g400,fontWeight:600}}>{l}</span>
+                <span style={{color:C.g900,fontWeight:700,maxWidth:"58%",textAlign:"right"}}>{v}</span>
+              </div>
+            ))}
+            <div style={{background:C.purpleLight,borderRadius:12,padding:12,marginTop:12,border:`1px solid ${C.purple}22`}}>
+              <div style={{fontSize:10,color:C.purple,fontWeight:800,marginBottom:4,textTransform:"uppercase",letterSpacing:"0.04em"}}>Résumé IA</div>
+              <div style={{fontSize:12,color:C.g700,lineHeight:1.65}}>{scanRes.a.resume}</div>
+            </div>
+            {scanRes.a.tags?.length>0&&<div style={{display:"flex",gap:5,marginTop:9,flexWrap:"wrap"}}>{scanRes.a.tags.map(t=><span key={t} style={{fontSize:10,background:C.purple+"18",color:C.purple,padding:"2px 8px",borderRadius:10,fontWeight:700}}>#{t}</span>)}</div>}
+            <div style={{display:"flex",gap:9,marginTop:16}}>
+              <div onClick={saveScan} style={{flex:2,padding:"12px",borderRadius:12,background:fLoad?C.g200:C.primary,color:fLoad?C.g400:C.white,fontSize:14,fontWeight:800,cursor:"pointer",textAlign:"center",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+                {fLoad?<><Spin c={C.g400} s={16}/>Enregistrement...</>:"Enregistrer le courrier"}
+              </div>
+              <div onClick={()=>{setScanStep(0);setScanRes(null);setScanTxt("");}} style={{flex:1,padding:"12px",borderRadius:12,background:C.g100,color:C.g600,fontSize:14,fontWeight:800,cursor:"pointer",textAlign:"center"}}>Annuler</div>
+            </div>
+          </div>
+        )}
+      </div>
+    ),
+    stats:(()=>{
+      const moisData=[12,18,15,arrivees.length,0,0];
+      const maxV=Math.max(...moisData,1);
+      const pct=v=>Math.round((v/Math.max(list.length,1))*100);
+      return(
+        <div style={{padding:"0 15px 20px",animation:"fadeIn 0.2s"}}>
+          <div style={{fontSize:20,fontWeight:800,color:C.g900,marginBottom:18}}>Statistiques</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:9,marginBottom:18}}>
+            {[[arrivees.length,"Arrivées",C.primary],[departs.length,"Départs",C.success],[pct(list.filter(c=>c.statut==="traite"||c.statut==="envoye").length)+"%","Traitement",C.warning],[list.filter(c=>c.ia).length,"Analysés IA",C.purple]].map(([v,l,col])=>(
+              <div key={l} style={{background:C.white,borderRadius:13,padding:13,border:`1px solid ${C.g200}`}}>
+                <div style={{fontSize:26,fontWeight:900,color:col}}>{v}</div>
+                <div style={{fontSize:10,color:C.g400,marginTop:3,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.03em"}}>{l}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{background:C.white,borderRadius:13,padding:15,border:`1px solid ${C.g200}`,marginBottom:14}}>
+            <div style={{fontSize:13,fontWeight:800,color:C.g900,marginBottom:14}}>Courriers 2026</div>
+            <div style={{display:"flex",alignItems:"flex-end",gap:5,height:80}}>
+              {["Jan","Fév","Mar","Avr","Mai","Jun"].map((m,i)=>(
+                <div key={m} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+                  <div style={{width:"100%",background:i===3?C.primary:C.g200,borderRadius:"3px 3px 0 0",height:Math.max((moisData[i]/maxV)*70,4),transition:"height 0.5s"}}/>
+                  <div style={{fontSize:10,color:C.g400}}>{m}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={{background:C.white,borderRadius:13,padding:15,border:`1px solid ${C.g200}`}}>
+            <div style={{fontSize:13,fontWeight:800,color:C.g900,marginBottom:12}}>Répartition par statut</div>
+            {[["Traités / Envoyés",list.filter(c=>c.statut==="traite"||c.statut==="envoye").length,C.success],["En attente",list.filter(c=>c.statut==="attente").length,C.warning],["Nouveaux",list.filter(c=>c.statut==="nouveau").length,C.danger]].map(([l,v,col])=>(
+              <div key={l} style={{marginBottom:11}}>
+                <div style={{display:"flex",justifyContent:"space-between",marginBottom:5,fontSize:12}}>
+                  <span style={{color:C.g700,fontWeight:600}}>{l}</span>
+                  <span style={{color:col,fontWeight:800}}>{v}</span>
+                </div>
+                <div style={{height:6,background:C.g100,borderRadius:3}}>
+                  <div style={{height:"100%",width:`${pct(v)}%`,background:col,borderRadius:3,transition:"width 0.6s"}}/>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    })(),
+    form:(
+      <div style={{padding:"0 15px 20px",animation:"fadeIn 0.2s"}}>
+        <div style={{fontSize:20,fontWeight:800,color:C.g900,marginBottom:18}}>Nouveau courrier</div>
+        <div style={{display:"flex",gap:8,marginBottom:15,background:C.g100,padding:4,borderRadius:12}}>
+          {[["arrivee","Arrivée"],["depart","Départ"]].map(([k,l])=>(
+            <div key={k} onClick={()=>setForm(f=>({...f,type:k}))} style={{flex:1,padding:"10px",borderRadius:9,textAlign:"center",fontWeight:800,fontSize:13,cursor:"pointer",background:form.type===k?C.white:"",color:form.type===k?C.primary:C.g600,transition:"all 0.15s",boxShadow:form.type===k?"0 1px 4px rgba(0,0,0,0.08)":""}}>{l}</div>
+          ))}
+        </div>
+        {[
+          {key:form.type==="arrivee"?"exp":"dest",label:form.type==="arrivee"?"Expéditeur *":"Destinataire *",ph:form.type==="arrivee"?"Nom de l'organisme expéditeur":"Nom du destinataire"},
+          {key:"objet",label:"Objet du courrier *",ph:"Décrivez précisément l'objet"},
+          {key:"date",label:"Date",tp:"date"},
+        ].map(({key,label,ph,tp})=>(
+          <div key={key} style={{marginBottom:13}}>
+            <div style={{fontSize:11,fontWeight:800,color:C.g600,marginBottom:5,textTransform:"uppercase",letterSpacing:"0.03em"}}>{label}</div>
+            <input type={tp||"text"} value={form[key]} onChange={e=>setForm(f=>({...f,[key]:e.target.value}))} placeholder={ph} style={{width:"100%",padding:"12px",borderRadius:11,border:`1px solid ${C.g200}`,fontSize:13,boxSizing:"border-box",outline:"none",background:C.white}}/>
+          </div>
+        ))}
+        {form.type==="depart"&&(
+          <div style={{marginBottom:13}}>
+            <div style={{fontSize:11,fontWeight:800,color:C.g600,marginBottom:5,textTransform:"uppercase",letterSpacing:"0.03em"}}>Mode d'envoi</div>
+            <select value={form.mode} onChange={e=>setForm(f=>({...f,mode:e.target.value}))} style={{width:"100%",padding:12,borderRadius:11,border:`1px solid ${C.g200}`,fontSize:13,background:C.white,outline:"none"}}>
+              <option value="">Sélectionner...</option>
+              {["email","recommandé","coursier","huissier","main propre"].map(m=><option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>
+        )}
+        <div style={{background:C.purpleLight,borderRadius:11,padding:11,marginBottom:15,display:"flex",alignItems:"center",gap:9,border:`1px solid ${C.purple}22`}}>
+          <Ico n="ai" s={16} col={C.purple}/>
+          <div style={{fontSize:11,color:C.purple,lineHeight:1.55,fontWeight:600}}>L'IA analyse automatiquement: priorité, résumé et actions recommandées.</div>
+        </div>
+        <div onClick={submit} style={{padding:"14px",borderRadius:13,background:fLoad?C.g200:C.primary,color:fLoad?C.g400:C.white,fontSize:14,fontWeight:800,cursor:fLoad?"not-allowed":"pointer",textAlign:"center",display:"flex",alignItems:"center",justifyContent:"center",gap:10,transition:"background 0.2s"}}>
+          {fLoad?<><Spin c={C.g400} s={18}/>Analyse IA en cours...</>:<><Ico n="ai" s={17} col="white"/>Enregistrer avec analyse IA</>}
+        </div>
+      </div>
+    ),
+  };
+
+  const TABS=[{id:"home",n:"home",l:"Accueil"},{id:"list",n:"list",l:"Courriers"},{id:"scan",n:"scan",l:"Scanner"},{id:"stats",n:"chart",l:"Stats"}];
+  const showBack=tab==="detail"||tab==="form";
+
+  return(
+    <div style={{maxWidth:"100%",height:"100vh",background:C.g50,display:"flex",flexDirection:"column",position:"relative"}}>
+      <div style={{background:C.white,padding:"44px 15px 11px",borderBottom:`1px solid ${C.g200}`,display:"flex",alignItems:"center",gap:11,position:"relative",zIndex:10,flexShrink:0}}>
+        {showBack?(
+          <div onClick={()=>{if(tab==="detail"){go("list");}else{go("home");}}} style={{cursor:"pointer",padding:6,borderRadius:10,background:C.g100,flexShrink:0}}>
+            <Ico n="back" s={20} col={C.g700}/>
+          </div>
+        ):<div style={{width:32}}/>}
+        <div style={{flex:1,textAlign:"center"}}>
+          <div style={{fontSize:16,fontWeight:900,color:C.g900,letterSpacing:"-0.4px"}}>
+            {tab==="detail"&&sel?sel.ref:tab==="form"?"Nouveau courrier":{home:"CourrierAI",list:"Courriers",scan:"Scanner",stats:"Statistiques"}[tab]}
+          </div>
+        </div>
+        <div onClick={()=>go("form")} style={{cursor:"pointer",padding:6,borderRadius:10,background:C.primaryLight,flexShrink:0}}>
+          <Ico n="plus" s={20} col={C.primary}/>
+        </div>
+      </div>
+
+      {toast&&(
+        <div style={{position:"absolute",top:72,left:"50%",transform:"translateX(-50%)",background:toast.tp==="err"?C.danger:C.g900,color:"white",padding:"9px 18px",borderRadius:20,fontSize:12,fontWeight:700,zIndex:999,whiteSpace:"nowrap",boxShadow:"0 4px 20px rgba(0,0,0,0.2)",animation:"fadeIn 0.2s"}}>
+          {toast.msg}
+        </div>
+      )}
+
+      <div style={{flex:1,overflowY:"auto",paddingTop:14}}>
+        {screens[tab]}
+      </div>
+
+      {!showBack&&tab!=="form"&&(
+        <div style={{background:C.white,borderTop:`1px solid ${C.g200}`,display:"flex",flexShrink:0}}>
+          {TABS.map(t=>(
+            <div key={t.id} onClick={()=>go(t.id)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2,padding:"10px 0 12px",cursor:"pointer"}}>
+              <div style={{width:36,height:36,borderRadius:11,display:"flex",alignItems:"center",justifyContent:"center",background:tab===t.id?C.primaryLight:"transparent",transition:"background 0.15s"}}>
+                <Ico n={t.n} s={20} col={tab===t.id?C.primary:C.g400}/>
+              </div>
+              <div style={{fontSize:10,fontWeight:700,color:tab===t.id?C.primary:C.g400}}>{t.l}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.render(React.createElement(App),document.getElementById("root"));
+</script>
+</body>
+</html>
